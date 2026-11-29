@@ -402,6 +402,8 @@ A: 风险极低。脚本调用的是官方 API，行为和手动签到完全一�
 
 ## 📝 更新日志
 
+- **v2.6.0（doubao 分支，开发中）** - 新增豆包每日签到 + 任务中心领额度（`doubao_checkin.py` + `doubao-checkin.yml`，与 Trae 签到完全隔离：新文件、新表、独立 workflow）：sessionid cookie 鉴权（30 天有效）；已实测纯 HTTP 调用可行（conversation/list code:0，无签名墙）、豆包客户端 Cookies 解密链路（Keychain + AES）打通；飞书新增「豆包账号列表 / 豆包签到日志」两表。待抓包确认任务中心 campaign_group_code / scene 后即可上线（详见 AGENTS.md 遗留事项）
+
 - **v2.5.6** - 新增 Mac 免配置采集包 `trae-collect-mac/`（镜像 Windows 包布局，打开就能用）：双击 `一键采集.command` 即"采集 + 自动推送"，自带配置模板与使用说明（UTF-8），零 pip 依赖；真实配置文件与 Windows 包共用 gitignore 规则不入库。已在包内位置实测完整推送链路
 - **v2.5.5** - 新增 Mac 一键采集入口：仓库根目录 `一键采集.command`，双击即完成"采集 + 自动推送"（功能与 Windows 的 bat 完全一致）。零依赖：系统自带 python3 即可，缺 AES 库自动走 openssl 兜底、缺 requests 自动走标准库垫片，无需 pip 安装；已实测干净环境解密路径与完整推送链路。分发到其他 Mac 时若被 Gatekeeper 拦截，见 README 内 xattr 说明
 

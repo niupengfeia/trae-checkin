@@ -20,6 +20,8 @@ TraeCode/TraeWork 每日自动签到：GitHub Actions 定时（北京时间 00:2
 | `trae-collect-mac/` | Mac 免配置采集包 | 全部 UTF-8；零依赖（系统 python3 + openssl 兜底 + urllib 垫片）；分发给其他 Mac 需 `xattr -d com.apple.quarantine` 去 Gatekeeper 拦截 |
 | `一键采集.command` | Mac 双击入口（根目录与 mac 包内各一份，内容相同） | 同上 xattr/chmod 注意事项 |
 | `.github/workflows/daily-checkin.yml` | 定时任务 | 凭证全部走 Actions secrets（FEISHU_APP_ID / FEISHU_APP_SECRET / FEISHU_BITABLE_APP_TOKEN / FEISHU_BITABLE_ACCOUNT_TABLE / FEISHU_BITABLE_LOG_TABLE / 飞书 webhook 及两个跳转 URL） |
+| `doubao_checkin.py` | 豆包签到+任务中心（**doubao 分支开发中**） | 只新增文件，不碰 Trae 任何文件；接口值待抓包（见遗留） |
+| `.github/workflows/doubao-checkin.yml` | 豆包 workflow | 先只 workflow_dispatch，验证后加 schedule 再合并 main（cron 仅默认分支生效） |
 
 ## 关键实测结论（逆向验证过，勿凭猜测推翻）
 
@@ -31,6 +33,7 @@ TraeCode/TraeWork 每日自动签到：GitHub Actions 定时（北京时间 00:2
 6. **Windows 便携包**：embeddable Python 的 `._pth` 文件**不把脚本目录加进 sys.path**，同目录 import 会报 No module named → `push_to_bitable` 已手动补。**Mac 上测不出此问题**，复现方法见下。
 7. **GBK 编码**：`trae-collect-win/` 的 bat 和 txt 是 GBK+CRLF（中文 Windows 原生格式）。**绝不能用编辑器或默认 UTF-8 的工具打开后保存**；要改就用 Python 以 `gbk` 编码字节重写（`open(p,"wb").write(s.encode("gbk"))`）。
 8. **飞书凭证**：真实配置只存一份 `trae-collect-win/feishu_config.json`（含 App Secret，已 gitignore 不入库）；主目录脚本会自动回退到该子目录查找；环境变量优先于配置文件；模板 `feishu_config.example.json` 入库。
+9. **豆包接口（doubao 分支逆向实测）**：鉴权 = sessionid cookie（**30 天有效**，sid_guard 含过期时间）；豆包客户端是 Chromium 壳，Cookies 在 `~/Library/Application Support/Doubao/Default/Cookies`，解密链路已验证：Keychain "Doubao Safe Storage" → PBKDF2-SHA1(saltysalt, 1003, 16字节) → AES-128-CBC（v10 前缀，IV=16空格，解密后剥前 32 字节 SHA256 校验）。**纯 HTTP 调用可行**（conversation/list 实测 code:0，无强制签名墙）；网关经响应头 `x-ms-token` 下发新 msToken，写操作前先调轻接口刷新。错误码语义：`invalid param`(code:1)=参数值不对（已进业务层）；`710010202/710010702`=参数结构/环境问题。任务中心接口参数结构已逆向（campaign/list、item/reward/claim、landing/checkin），但 campaign_group_code / scene 真实值未确认。
 
 ## 固定坐标
 
@@ -38,6 +41,8 @@ TraeCode/TraeWork 每日自动签到：GitHub Actions 定时（北京时间 00:2
 - 多维表格「TraeCode 签到管理」：base `SY5ubBKnGavDghssJZNcRy1wnwb`
   - 账号列表：`tblde0WP7zCS1BzI`（4 个成员账号，回填按「用户ID」列匹配，不用看账号名称）
   - 签到日志：`tblaEEwA79KSq3cw`（关键字段：状态=成功/已签到/失败，本次获得积分：成功=实际领取值，已签到/失败=0）
+  - 豆包账号列表：`tbllufe1XziXROhl`（账号名称 / SessionId / 任务对话ID / 启用）
+  - 豆包签到日志：`tblDSZn5l9hfpVPC`（状态=成功/失败，本次获得额度，任务明细）
 - 卡片：标题带「· X/N 成功」；头部红（有失败）/绿（有领取）/蓝（全已签）动态；时间**固定北京时间**（Actions 服务器是 UTC，用 `gmtime(ts + 8*3600)`，不能用 localtime）
 
 ## 验证手法（Mac 上模拟目标环境）
@@ -55,6 +60,7 @@ TraeCode/TraeWork 每日自动签到：GitHub Actions 定时（北京时间 00:2
 
 ## 遗留事项
 
+- **豆包（doubao 分支）**：① 任务中心 campaign_group_code / scene 真实值待抓包（网页版 F12 打开 /pc/agent-explore，点签到/看任务列表/点领取，各请求的完整 body 发来即可）；② 发消息接口（message/stream）未验证——"每日工作任务"依赖它；③ 抓包值确认后：填入 doubao_checkin.py 常量（或 secrets）→ 本地 `--session` 跑通 → yml 补 schedule → 合并 main；④ 豆包采集脚本未做（sessionid 30 天一次，手动 F12 复制粘贴够用；解密链路已验证，要做随时可加）；⑤ Keychain 密钥等敏感值只存 /tmp，绝不入库
 - 卡片汇总「今日领取」是**本轮口径**：晚上那轮全撞"已签到"时显示 +0。跨轮聚合（今日总领取 = 对各成功账号的 credits 求和）已论证，用户尚未拍板
 - 各账号实际到账数额仅其中 1 个账号确认过（+200）；其余 3 个待日志验证
 - 成员手里的采集包需替换 v2.5.4 修复后的 `collect_account_info.py`（._pth sys.path 坑），仅此一个文件需覆盖
