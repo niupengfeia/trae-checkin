@@ -33,7 +33,7 @@ TraeCode/TraeWork 每日自动签到：GitHub Actions 定时（北京时间 00:2
 6. **Windows 便携包**：embeddable Python 的 `._pth` 文件**不把脚本目录加进 sys.path**，同目录 import 会报 No module named → `push_to_bitable` 已手动补。**Mac 上测不出此问题**，复现方法见下。
 7. **GBK 编码**：`trae-collect-win/` 的 bat 和 txt 是 GBK+CRLF（中文 Windows 原生格式）。**绝不能用编辑器或默认 UTF-8 的工具打开后保存**；要改就用 Python 以 `gbk` 编码字节重写（`open(p,"wb").write(s.encode("gbk"))`）。
 8. **飞书凭证**：真实配置只存一份 `trae-collect-win/feishu_config.json`（含 App Secret，已 gitignore 不入库）；主目录脚本会自动回退到该子目录查找；环境变量优先于配置文件；模板 `feishu_config.example.json` 入库。
-9. **豆包接口（doubao 分支逆向实测）**：鉴权 = sessionid cookie（**30 天有效**，sid_guard 含过期时间）；豆包客户端是 Chromium 壳，Cookies 在 `~/Library/Application Support/Doubao/Default/Cookies`，解密链路已验证：Keychain "Doubao Safe Storage" → PBKDF2-SHA1(saltysalt, 1003, 16字节) → AES-128-CBC（v10 前缀，IV=16空格，解密后剥前 32 字节 SHA256 校验）。**纯 HTTP 调用可行**（conversation/list 实测 code:0，无强制签名墙）；网关经响应头 `x-ms-token` 下发新 msToken，写操作前先调轻接口刷新。错误码语义：`invalid param`(code:1)=参数值不对（已进业务层）；`710010202/710010702`=参数结构/环境问题。任务中心接口参数结构已逆向（campaign/list、item/reward/claim、landing/checkin），但 campaign_group_code / scene 真实值未确认。
+9. **豆包接口（doubao 分支，2026-11-29 实测）**：鉴权 = sessionid cookie（**30 天有效**，sid_guard 含过期时间）；豆包客户端是 Chromium 壳，Cookies 在 `~/Library/Application Support/Doubao/Default/Cookies`，解密链路已验证：Keychain "Doubao Safe Storage" → PBKDF2-SHA1(saltysalt, 1003, 16字节) → AES-128-CBC（v10 前缀，IV=16空格，解密后剥前 32 字节 SHA256 校验）。三大核心接口已端到端验证（**无需 a_bogus 签名**）：`v3/detail/`（任务列表，**必须带 COMMON_QUERY 公共参数 + Agw-Js-Conv: str 头**，缺失报 invalid param）、`landing/checkin`（签到，biz_params 必须传**对象**非字符串，幂等返回 idempotent:true）、`item/reward/claim/`（领奖，重复领取返回 biz_error"已成功领取"视为成功）。活动码 `pc_incentive_task_mvp_v3`；「每日完成一项工作任务」= `pc_task_complete_work_task_daily`（+50/天，task_id 从 v3/detail 动态取）；每日签到 +200/天（reward_mode 2，签到即到账）。task_status=3 为"已完成已领取"（其余枚举待观察）。
 
 ## 固定坐标
 
@@ -60,7 +60,7 @@ TraeCode/TraeWork 每日自动签到：GitHub Actions 定时（北京时间 00:2
 
 ## 遗留事项
 
-- **豆包（doubao 分支）**：① 任务中心 campaign_group_code / scene 真实值待抓包（网页版 F12 打开 /pc/agent-explore，点签到/看任务列表/点领取，各请求的完整 body 发来即可）；② 发消息接口（message/stream）未验证——"每日工作任务"依赖它；③ 抓包值确认后：填入 doubao_checkin.py 常量（或 secrets）→ 本地 `--session` 跑通 → yml 补 schedule → 合并 main；④ 豆包采集脚本未做（sessionid 30 天一次，手动 F12 复制粘贴够用；解密链路已验证，要做随时可加）；⑤ Keychain 密钥等敏感值只存 /tmp，绝不入库
+- **豆包（doubao 分支，功能一期已完成）**：① 明日任务重置后观察 task_status 枚举（确认"可领取"是几，当前只知 3=已完成已领取）；② 自动发消息完成工作任务（二期）：发消息接口是 SSE completion（不在首屏 JS 里，参数未逆向），需在豆包网页版往工作对话发一条消息时 F12 抓包；当天已用过工作对话的成员无需此功能（脚本直接领）；③ yml 补 schedule + 合并 main 的一期上线（本地全流程已验证）；④ 豆包采集脚本未做（sessionid 30 天一次，手动 F12 够用；解密链路已验证随时可加）；⑤ Keychain 密钥等敏感值只在 /tmp，绝不入库
 - 卡片汇总「今日领取」是**本轮口径**：晚上那轮全撞"已签到"时显示 +0。跨轮聚合（今日总领取 = 对各成功账号的 credits 求和）已论证，用户尚未拍板
 - 各账号实际到账数额仅其中 1 个账号确认过（+200）；其余 3 个待日志验证
 - 成员手里的采集包需替换 v2.5.4 修复后的 `collect_account_info.py`（._pth sys.path 坑），仅此一个文件需覆盖
