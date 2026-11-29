@@ -34,10 +34,6 @@ jobs:
           FEISHU_BITABLE_DOUBAO_ACCOUNT_TABLE: ${{ secrets.FEISHU_BITABLE_DOUBAO_ACCOUNT_TABLE }}
           FEISHU_BITABLE_DOUBAO_LOG_TABLE: ${{ secrets.FEISHU_BITABLE_DOUBAO_LOG_TABLE }}
           FEISHU_WEBHOOK_URL: ${{ secrets.FEISHU_WEBHOOK_URL }}
-
-          # 任务中心业务参数（抓包确认后填入 secrets 或改脚本常量）
-          DOUBAO_CAMPAIGN_GROUP_CODE: ${{ secrets.DOUBAO_CAMPAIGN_GROUP_CODE }}
-          DOUBAO_SCENE: ${{ secrets.DOUBAO_SCENE }}
         run: |
           python doubao_checkin.py
         continue-on-error: false
