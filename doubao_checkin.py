@@ -43,9 +43,6 @@ DOUBAO_BASE = "https://www.doubao.com"
 UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36 SamanthaDoubao/2.37.18")
 
-# 任务中心活动码（v3/detail 查签到状态用；任务领取功能已按要求移除）
-CAMPAIGN_GROUP_CODE = "pc_incentive_task_mvp_v3"
-
 # 公共 query 参数：缺失会返回 invalid param（实测 v3/detail 必需；msToken 单独追加）
 COMMON_QUERY = (
     "version_code=20800&language=zh&device_platform=web&aid=497858"
@@ -54,7 +51,6 @@ COMMON_QUERY = (
 )
 
 # 接口端点（POST + JSON）
-API_V3_DETAIL = "/alice/ug/campaign/v3/detail/"
 API_LANDING_CHECKIN = "/alice/ug/campaign/landing/checkin"
 API_CONVERSATION_LIST = "/alice/conversation/list"
 
@@ -119,24 +115,12 @@ def get_conversations(session_id: str) -> list:
 def do_signin(session_id: str, status_only: bool = False) -> dict:
     """
     每日签到（landing/checkin，幂等）。
+    签到接口本身幂等：今天已签过时返回 idempotent:true（reward_amount 是档位值，
+    不是本次新得，不记额度）——无需预查状态，直接调这一个接口即可
+    （也避开了 v3/detail 在海外 IP 上的地区门禁）。
     返回 {action: signed/checked, earned, days, error}
     """
     out = {"action": "", "earned": 0, "days": 0, "error": ""}
-    # 查当前状态（v3/detail 的 daily_checkin）。
-    # 海外 IP 上该接口可能报 campaign not found（活动按地区下发）——失败不阻断，
-    # 继续直接调签到接口（landing/checkin 是否同样限地区待实测）
-    try:
-        detail = api_call(session_id, API_V3_DETAIL, {"campaign_group_code": CAMPAIGN_GROUP_CODE})
-        tasks = (detail.get("data") or {}).get("tasks") or []
-        signin_task = next((t for t in tasks if t.get("task_kind") == "daily_signin"), None)
-        if signin_task:
-            dc = signin_task.get("daily_checkin") or {}
-            if dc.get("checked_in_today"):
-                out["action"] = "checked"   # 今天已签（可能本轮之前已领）
-                out["days"] = dc.get("continuous_days", 0)
-                return out
-    except Exception as e:
-        out["query_error"] = f"状态查询失败(不阻断): {str(e)[:120]}"
 
     if status_only:
         out["action"] = "pending"
@@ -150,8 +134,7 @@ def do_signin(session_id: str, status_only: bool = False) -> dict:
     })
     data = body.get("data") or {}
     if data.get("idempotent"):
-        # 幂等响应：今天其实已签过（状态查询被地区门禁挡住才走到这），
-        # reward_amount 是签到档位值而非本次新得，不记额度
+        # 今天其实已签过：不记额度
         out["action"] = "checked"
         out["days"] = data.get("continuous_days", 0)
         return out
@@ -177,9 +160,6 @@ def checkin_single(account: dict, status_only: bool = False) -> dict:
         out["signin_action"] = sign["action"]
         out["earned"] += sign.get("earned", 0)
         out["signin_days"] = sign.get("days", 0)
-        # 状态查询失败（如海外 IP 的地区门禁）不阻断签到结果，只附注
-        if sign.get("query_error"):
-            out["note"] = sign["query_error"]
         if sign.get("error"):
             out["error"] = sign["error"]
 
@@ -237,16 +217,12 @@ def write_logs_to_bitable(results: list[dict]):
             fields = {
                 "签到时间": int(time.time() * 1000),
                 "账号": r.get("name", "未知"),
-                "状态": "成功" if r.get("success") else "失败",
-                "本次获得额度": r.get("earned", 0) if r.get("success") else 0,
+                # 三态对齐 Trae 日志表：本轮新签到=成功（记额度）、今天已签过=已签到（0）、失败=失败
+                "状态": ("成功" if r.get("action") == "claimed"
+                         else "已签到" if r.get("success")
+                         else "失败"),
+                "本次获得额度": r.get("earned", 0) if r.get("action") == "claimed" else 0,
             }
-            note_parts = []
-            if r.get("signin_days"):
-                note_parts.append(f"签到连签{r['signin_days']}天")
-            if r.get("note"):
-                note_parts.append(r["note"])
-            if note_parts:
-                fields["备注"] = "; ".join(note_parts)[:500]
             if r.get("error"):
                 fields["错误信息"] = r["error"][:500]
             bitable.create_record(DOUBAO_LOG_TABLE, fields)
@@ -269,10 +245,10 @@ def send_feishu_notification(results: list[dict]) -> bool:
     for r in results:
         mark = "✅" if r.get("success") else "❌"
         parts = [f"{mark} **{r['name']}**"]
-        if r.get("earned"):
+        if r.get("action") == "claimed":
             parts.append(f"+{r['earned']} 额度")
-        if r.get("signin_days"):
-            parts.append(f"连签 {r['signin_days']} 天")
+        elif r.get("success"):
+            parts.append("已签到")
         if r.get("error"):
             parts.append(r["error"][:50])
         lines.append("：".join(parts))
