@@ -1,10 +1,9 @@
 name: Doubao Check-in
 
 on:
-  # 开发阶段仅手动触发（workflow_dispatch 在分支上也能跑）；
-  # 验证通过后加 schedule（cron 只在默认分支生效，合并到 main 时激活）：
-  # schedule:
-  #   - cron: '37 16 * * *'   # 北京时间 00:37（与 Trae 的 00:23 错开）
+  # cron 只在默认分支（main）生效；UTC 16:37 = 北京时间 00:37（与 Trae 的 00:23 错开）
+  schedule:
+    - cron: '37 16 * * *'
   workflow_dispatch:
 
 jobs:

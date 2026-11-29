@@ -20,8 +20,8 @@ TraeCode/TraeWork 每日自动签到：GitHub Actions 定时（北京时间 00:2
 | `trae-collect-mac/` | Mac 免配置采集包 | 全部 UTF-8；零依赖（系统 python3 + openssl 兜底 + urllib 垫片）；分发给其他 Mac 需 `xattr -d com.apple.quarantine` 去 Gatekeeper 拦截 |
 | `一键采集.command` | Mac 双击入口（根目录与 mac 包内各一份，内容相同） | 同上 xattr/chmod 注意事项 |
 | `.github/workflows/daily-checkin.yml` | 定时任务 | 凭证全部走 Actions secrets（FEISHU_APP_ID / FEISHU_APP_SECRET / FEISHU_BITABLE_APP_TOKEN / FEISHU_BITABLE_ACCOUNT_TABLE / FEISHU_BITABLE_LOG_TABLE / 飞书 webhook 及两个跳转 URL） |
-| `doubao_checkin.py` | 豆包签到+任务中心（**doubao 分支开发中**） | 只新增文件，不碰 Trae 任何文件；接口值待抓包（见遗留） |
-| `.github/workflows/doubao-checkin.yml` | 豆包 workflow | 先只 workflow_dispatch，验证后加 schedule 再合并 main（cron 仅默认分支生效） |
+| `doubao_checkin.py` | 豆包自动签到（**已上线 main**，仅签到无任务中心） | 只新增文件，不碰 Trae 任何文件；接口细节见第 9 条 |
+| `.github/workflows/doubao-checkin.yml` | 豆包定时任务 | 北京时间 00:37（cron UTC 16:37，与 Trae 的 00:23 错开）+ 手动触发；secrets 比 Trae 多两个 DOUBAO 表 ID |
 
 ## 关键实测结论（逆向验证过，勿凭猜测推翻）
 
@@ -60,7 +60,7 @@ TraeCode/TraeWork 每日自动签到：GitHub Actions 定时（北京时间 00:2
 
 ## 遗留事项
 
-- **豆包（doubao 已合并 main，仅自动签到）**：① 任务中心功能（每日工作任务 +50 自动领取/发消息完成）**已按用户要求移除**，只做每日签到 +200——领取逻辑曾实现并验证过（task_id 动态、claim 幂等），git 历史在（commit 70b9a8a 之前），要恢复可回溯；② Actions 海外 IP 实测：`v3/detail` 报 campaign not found（活动按地区下发，完整 cookie 串也绕不过），但 `landing/checkin` 签到接口不受限——脚本已改为查询失败不阻断、直接签到，幂等响应(idempotent)不误记额度（reward_amount 是档位值非本次新得）；③ 用户的任务对话 ID 在飞书账号表（网页版发不了消息，仅客户端可发）；④ yml 仍只 workflow_dispatch，验证后补 schedule；⑤ 日志表字段：「备注」= 连签天数+异常附注（原「任务明细」已改名），签到时间格式 yyyy/MM/dd HH:mm 且视图按时间倒序
+- **豆包（已上线，仅自动签到）**：① 任务中心功能（每日工作任务 +50 自动领取/发消息完成）**已按用户要求移除**，只做每日签到 +200——领取逻辑曾实现并验证过（task_id 动态、claim 幂等），git 历史在（commit 70b9a8a 之前），要恢复可回溯；② Actions 海外 IP 实测：`v3/detail` 报 campaign not found（活动按地区下发，完整 cookie 串也绕不过），但 `landing/checkin` 签到接口不受限——脚本已改为直接调签到接口（幂等，无需预查状态），幂等响应(idempotent)不误记额度（reward_amount 是档位值非本次新得）；③ 用户的任务对话 ID 在飞书账号表（网页版发不了消息，仅客户端可发；任务中心移除后暂未使用，字段保留备恢复）；④ schedule 已上线（北京时间 00:37）；⑤ 日志表字段：「备注」= 异常附注（连签天数备注已删，原「任务明细」已改名），签到时间格式 yyyy/MM/dd HH:mm 且视图按时间倒序；⑥ sessionid 30 天有效，过期需从豆包客户端重新取（Keychain 解密链路见第 9 条），更新飞书表 SessionId 列即可（纯值或完整 Cookie 串都兼容）
 - 卡片汇总「今日领取」是**本轮口径**：晚上那轮全撞"已签到"时显示 +0。跨轮聚合（今日总领取 = 对各成功账号的 credits 求和）已论证，用户尚未拍板
 - 各账号实际到账数额仅其中 1 个账号确认过（+200）；其余 3 个待日志验证
 - 成员手里的采集包需替换 v2.5.4 修复后的 `collect_account_info.py`（._pth sys.path 坑），仅此一个文件需覆盖
