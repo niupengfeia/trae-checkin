@@ -1,25 +1,22 @@
 #!/usr/bin/env python3
 """
-豆包（Doubao）每日签到 + 任务中心领额度
+豆包（Doubao）每日自动签到
 
 接口逆向自 www.doubao.com 网页版（2026-11 实测，/alice 命名空间）：
-  - 鉴权：sessionid cookie（30 天有效，过期需重新获取）
-  - 三大接口已实测验证（无需 a_bogus 签名）：
-      v3/detail/          活动任务列表（需公共 query 参数 + Agw-Js-Conv 头）
-      landing/checkin     每日签到（biz_params 必须传对象；幂等，重复调用返回 idempotent:true）
-      item/reward/claim/  领取任务奖励（重复领取返回 biz_error"已成功领取"，视为成功）
-  - 每日签到 +200 额度/天（连续签到有里程碑奖励）；「每日完成一项工作任务」+50/天
-  - 任务完成动作（往工作对话发一条消息）待验证：未完成时脚本先跳过并记录，
-    已完成（当天用过工作对话）时自动领取 —— 所以每天在用豆包的成员无需发消息功能
+  - 鉴权：sessionid cookie（30 天有效，过期需重新获取）；表格里也可存完整 Cookie 串
+  - 两个接口已实测验证（无需 a_bogus 签名）：
+      v3/detail/          查签到状态（需公共 query 参数 + Agw-Js-Conv 头）
+      landing/checkin     执行签到（biz_params 必须传对象；幂等，重复调用返回 idempotent:true）
+  - 签到 +200 额度/天（连续签到有里程碑奖励）
+  - 任务中心（每日完成工作任务 +50）已按要求移除，只做签到
 
-账号来源：飞书多维表格「豆包账号列表」（tbllufe1XziXROhl，字段：账号名称/SessionId/任务对话ID/启用）
+账号来源：飞书多维表格「豆包账号列表」（tbllufe1XziXROhl，字段：账号名称/SessionId/启用）
 日志写入：飞书多维表格「豆包签到日志」（tblDSZn5l9hfpVPC）
 
 用法：
   python3 doubao_checkin.py                    # 正常运行（读飞书表格）
-  python3 doubao_checkin.py --status           # 只查状态，不签到不领取
+  python3 doubao_checkin.py --status           # 只查状态，不签到、不写日志、不发卡片
   python3 doubao_checkin.py --session xxx      # 本地单账号测试（不依赖飞书表格）
-  python3 doubao_checkin.py --conversations    # 列出对话（辅助找任务对话ID）
 """
 
 import os
@@ -46,10 +43,8 @@ DOUBAO_BASE = "https://www.doubao.com"
 UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36 SamanthaDoubao/2.37.18")
 
-# 任务中心活动码（抓包确认）
+# 任务中心活动码（v3/detail 查签到状态用；任务领取功能已按要求移除）
 CAMPAIGN_GROUP_CODE = "pc_incentive_task_mvp_v3"
-# 「每日完成一项工作任务」的任务码（claim 用）
-WORK_TASK_ITEM_CODE = "pc_task_complete_work_task_daily"
 
 # 公共 query 参数：缺失会返回 invalid param（实测 v3/detail 必需；msToken 单独追加）
 COMMON_QUERY = (
@@ -61,7 +56,6 @@ COMMON_QUERY = (
 # 接口端点（POST + JSON）
 API_V3_DETAIL = "/alice/ug/campaign/v3/detail/"
 API_LANDING_CHECKIN = "/alice/ug/campaign/landing/checkin"
-API_REWARD_CLAIM = "/alice/ug/campaign/item/reward/claim/"
 API_CONVERSATION_LIST = "/alice/conversation/list"
 
 # 飞书表格（与 trae-checkin 共用同一 Base 与自建应用）
@@ -115,7 +109,7 @@ def api_call(session_id: str, path: str, data: dict, timeout: int = 15) -> dict:
 
 
 def get_conversations(session_id: str) -> list:
-    """拉对话列表（已验证；用于找任务对话 conversation_id）"""
+    """拉对话列表（调试辅助：--conversations 时用）"""
     body = api_call(session_id, API_CONVERSATION_LIST, {})
     return (body.get("data") or {}).get("conversation_list") or []
 
@@ -155,73 +149,24 @@ def do_signin(session_id: str, status_only: bool = False) -> dict:
         "AgwCommonParam": {},
     })
     data = body.get("data") or {}
-    out["action"] = "checked" if (data.get("checked_in") or data.get("idempotent")) else "signed"
+    if data.get("idempotent"):
+        # 幂等响应：今天其实已签过（状态查询被地区门禁挡住才走到这），
+        # reward_amount 是签到档位值而非本次新得，不记额度
+        out["action"] = "checked"
+        out["days"] = data.get("continuous_days", 0)
+        return out
+    out["action"] = "signed"
     out["earned"] = int(data.get("reward_amount") or 0)
     out["days"] = data.get("continuous_days", 0)
     return out
 
 
-def task_center(session_id: str, status_only: bool = False) -> dict:
-    """
-    任务中心：处理「每日完成一项工作任务」（+50/天）。
-    - 任务已完成待领取 → claim
-    - 任务未完成 → 记录（自动发消息完成任务待二期上线）
-    - 已领取 → 跳过
-    """
-    out = {"action": "skipped", "earned": 0, "detail": "", "error": ""}
-    # v3/detail 可能因地区门禁失败（海外 IP）——不阻断签到结果，只记附注
-    try:
-        detail = api_call(session_id, API_V3_DETAIL, {"campaign_group_code": CAMPAIGN_GROUP_CODE})
-    except Exception as e:
-        out["detail"] = f"任务列表拉取失败: {str(e)[:100]}"
-        return out
-    tasks = (detail.get("data") or {}).get("tasks") or []
-    task = next((t for t in tasks if t.get("campaign_code") == WORK_TASK_ITEM_CODE), None)
-    if not task:
-        out["detail"] = "任务列表中未找到「每日完成一项工作任务」"
-        return out
-
-    # task_status 枚举：3 = 已完成已领取（实测当日已做时）；其余待领取/未完成需实测细分
-    status = task.get("task_status")
-    task_id = str(task.get("task_id") or "")
-    reward = (task.get("reward_summaries") or [{}])[0].get("reward_amount", 0)
-
-    if status == 3:
-        out["detail"] = "工作任务今日已完成已领取"
-        return out
-
-    if status_only:
-        out["detail"] = f"工作任务状态 {status}（--status 模式不领取）"
-        return out
-
-    # 尝试领取（未完成时服务端会拒绝，不产生副作用）
-    body = api_call(session_id, API_REWARD_CLAIM, {
-        "task_id": task_id,
-        "campaign_group_code": CAMPAIGN_GROUP_CODE,
-        "campaign_item_code": WORK_TASK_ITEM_CODE,
-    })
-    data = body.get("data") or {}
-    biz_err = (data.get("biz_error") or {})
-    if biz_err and "已成功领取" in (biz_err.get("message") or ""):
-        # 重复领取：说明之前已领过
-        out["detail"] = "工作任务奖励已领取过"
-        return out
-    if biz_err:
-        out["detail"] = f"工作任务未完成或不可领（{biz_err.get('message', '')[:40]}）；自动发消息功能待二期"
-        return out
-
-    out["action"] = "claimed"
-    out["earned"] = int(reward or 0)
-    out["detail"] = f"工作任务奖励 +{reward}"
-    return out
-
-
 def checkin_single(account: dict, status_only: bool = False) -> dict:
-    """单账号完整流程：签到 + 工作任务"""
+    """单账号签到流程"""
     name = account.get("name", "未知账号")
     session_id = account.get("session_id", "")
     out = {"name": name, "success": False, "earned": 0, "signin_days": 0,
-           "task_detail": "", "error": ""}
+           "note": "", "error": ""}
 
     if not session_id:
         out["error"] = "SessionId 为空"
@@ -234,19 +179,12 @@ def checkin_single(account: dict, status_only: bool = False) -> dict:
         out["signin_days"] = sign.get("days", 0)
         # 状态查询失败（如海外 IP 的地区门禁）不阻断签到结果，只附注
         if sign.get("query_error"):
-            out["task_detail"] = (out["task_detail"] + "; " if out["task_detail"] else "") + sign["query_error"]
+            out["note"] = sign["query_error"]
         if sign.get("error"):
             out["error"] = sign["error"]
 
-        task = task_center(session_id, status_only)
-        out["earned"] += task.get("earned", 0)
-        if task.get("detail"):
-            out["task_detail"] = (out["task_detail"] + "; " if out["task_detail"] else "") + task["detail"]
-        if task.get("error"):
-            out["error"] = out["error"] or task["error"]
-
         out["success"] = sign["action"] in ("signed", "checked") and not out["error"]
-        out["action"] = "claimed" if (sign["action"] == "signed" or task.get("action") == "claimed") else "skipped"
+        out["action"] = "claimed" if sign["action"] == "signed" else "skipped"
     except Exception as e:
         out["error"] = str(e)[:200]
     return out
@@ -302,13 +240,13 @@ def write_logs_to_bitable(results: list[dict]):
                 "状态": "成功" if r.get("success") else "失败",
                 "本次获得额度": r.get("earned", 0) if r.get("success") else 0,
             }
-            parts = []
+            note_parts = []
             if r.get("signin_days"):
-                parts.append(f"签到连签{r['signin_days']}天")
-            if r.get("task_detail"):
-                parts.append(r["task_detail"])
-            if parts:
-                fields["任务明细"] = "; ".join(parts)[:500]
+                note_parts.append(f"签到连签{r['signin_days']}天")
+            if r.get("note"):
+                note_parts.append(r["note"])
+            if note_parts:
+                fields["备注"] = "; ".join(note_parts)[:500]
             if r.get("error"):
                 fields["错误信息"] = r["error"][:500]
             bitable.create_record(DOUBAO_LOG_TABLE, fields)
@@ -375,7 +313,7 @@ def main() -> int:
     parser.add_argument("--session", default="", help="本地测试：直接指定 sessionid")
     parser.add_argument("--name", default="本地测试", help="本地测试账号名")
     parser.add_argument("--conversations", action="store_true",
-                        help="列出该账号的对话列表（用于获取任务对话ID）")
+                        help="调试：列出该账号的对话列表")
     args = parser.parse_args()
 
     if args.session:
