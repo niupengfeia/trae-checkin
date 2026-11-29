@@ -1,4 +1,4 @@
-# TraeCode / TraeWork 每日自动签到
+# TRAE 每日自动签到
 
 通过 API 直接调用签到接口，实现每日自动领取积分，无需打开客户端。
 支持部署在 GitHub Actions、服务器、云函数等任何环境。
@@ -401,6 +401,8 @@ A: 风险极低。脚本调用的是官方 API，行为和手动签到完全一�
 - 请遵守 TraeCode / TraeWork 的用户协议
 
 ## 📝 更新日志
+
+- **v2.6.3** - README 标题更新：TraeCode / TraeWork 已合并为 TRAE，标题改为「TRAE 每日自动签到」
 
 - **v2.6.2（已上线）** - 豆包签到正式上线定时：workflow 补 schedule（北京时间 00:37，与 Trae 签到 00:23 错开），保留手动触发。此前已通过 Actions 手动 Run 端到端验证（单次运行单条日志）
 
