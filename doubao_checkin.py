@@ -76,10 +76,14 @@ _ms_token_cache: dict[str, str] = {}
 
 
 def doubao_headers(session_id: str) -> dict:
+    # SessionId 列兼容两种格式：纯 sessionid 值 / 完整 Cookie 串（含 = 和 ; 时）。
+    # 完整串带 ttwid/odin_tt/flow_user_country=CN 等，可绕过部分按 cookie 判地区的限制
+    # （Actions 海外 IP 上 v3/detail 报 campaign not found 的实验修复）
+    cookie = session_id if ("=" in session_id and ";" in session_id) else f"sessionid={session_id}"
     return {
         "Content-Type": "application/json",
         "Agw-Js-Conv": "str",
-        "Cookie": f"sessionid={session_id}",
+        "Cookie": cookie,
         "User-Agent": UA,
         "Referer": f"{DOUBAO_BASE}/pc/agent-explore?enter_method=fixed_entry",
         "Origin": DOUBAO_BASE,
@@ -124,16 +128,21 @@ def do_signin(session_id: str, status_only: bool = False) -> dict:
     返回 {action: signed/checked, earned, days, error}
     """
     out = {"action": "", "earned": 0, "days": 0, "error": ""}
-    # 查当前状态（v3/detail 的 daily_checkin）
-    detail = api_call(session_id, API_V3_DETAIL, {"campaign_group_code": CAMPAIGN_GROUP_CODE})
-    tasks = (detail.get("data") or {}).get("tasks") or []
-    signin_task = next((t for t in tasks if t.get("task_kind") == "daily_signin"), None)
-    if signin_task:
-        dc = signin_task.get("daily_checkin") or {}
-        if dc.get("checked_in_today"):
-            out["action"] = "checked"   # 今天已签（可能本轮之前已领）
-            out["days"] = dc.get("continuous_days", 0)
-            return out
+    # 查当前状态（v3/detail 的 daily_checkin）。
+    # 海外 IP 上该接口可能报 campaign not found（活动按地区下发）——失败不阻断，
+    # 继续直接调签到接口（landing/checkin 是否同样限地区待实测）
+    try:
+        detail = api_call(session_id, API_V3_DETAIL, {"campaign_group_code": CAMPAIGN_GROUP_CODE})
+        tasks = (detail.get("data") or {}).get("tasks") or []
+        signin_task = next((t for t in tasks if t.get("task_kind") == "daily_signin"), None)
+        if signin_task:
+            dc = signin_task.get("daily_checkin") or {}
+            if dc.get("checked_in_today"):
+                out["action"] = "checked"   # 今天已签（可能本轮之前已领）
+                out["days"] = dc.get("continuous_days", 0)
+                return out
+    except Exception as e:
+        out["query_error"] = f"状态查询失败(不阻断): {str(e)[:120]}"
 
     if status_only:
         out["action"] = "pending"
@@ -160,7 +169,12 @@ def task_center(session_id: str, status_only: bool = False) -> dict:
     - 已领取 → 跳过
     """
     out = {"action": "skipped", "earned": 0, "detail": "", "error": ""}
-    detail = api_call(session_id, API_V3_DETAIL, {"campaign_group_code": CAMPAIGN_GROUP_CODE})
+    # v3/detail 可能因地区门禁失败（海外 IP）——不阻断签到结果，只记附注
+    try:
+        detail = api_call(session_id, API_V3_DETAIL, {"campaign_group_code": CAMPAIGN_GROUP_CODE})
+    except Exception as e:
+        out["detail"] = f"任务列表拉取失败: {str(e)[:100]}"
+        return out
     tasks = (detail.get("data") or {}).get("tasks") or []
     task = next((t for t in tasks if t.get("campaign_code") == WORK_TASK_ITEM_CODE), None)
     if not task:
@@ -218,12 +232,16 @@ def checkin_single(account: dict, status_only: bool = False) -> dict:
         out["signin_action"] = sign["action"]
         out["earned"] += sign.get("earned", 0)
         out["signin_days"] = sign.get("days", 0)
+        # 状态查询失败（如海外 IP 的地区门禁）不阻断签到结果，只附注
+        if sign.get("query_error"):
+            out["task_detail"] = (out["task_detail"] + "; " if out["task_detail"] else "") + sign["query_error"]
         if sign.get("error"):
             out["error"] = sign["error"]
 
         task = task_center(session_id, status_only)
         out["earned"] += task.get("earned", 0)
-        out["task_detail"] = task.get("detail", "")
+        if task.get("detail"):
+            out["task_detail"] = (out["task_detail"] + "; " if out["task_detail"] else "") + task["detail"]
         if task.get("error"):
             out["error"] = out["error"] or task["error"]
 
@@ -381,6 +399,9 @@ def main() -> int:
     results = [checkin_single(a, status_only=args.status) for a in accounts]
 
     print(json.dumps(results, ensure_ascii=False, indent=2, default=str))
+    if args.status:
+        # 查询模式不写日志、不发卡片（只读检查）
+        return 0
     write_logs_to_bitable(results)
     send_feishu_notification(results)
     return 0 if all(r.get("success") for r in results) else 1
