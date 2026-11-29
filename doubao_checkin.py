@@ -41,8 +41,10 @@ from feishu_bitable import FeishuBitable, _extract_text
 # ========== 常量（2026-11-29 实测自豆包网页版抓包） ==========
 
 DOUBAO_BASE = "https://www.doubao.com"
+# 客户端 UA（任务中心页面 /pc/agent-explore 仅豆包桌面版可打开，浏览器打不开；
+# 对齐客户端真实流量，接口不校验 UA 但贴近真实更稳）
 UA = ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
-      "(KHTML, like Gecko) Chrome/120.0 Safari/537.36")
+      "(KHTML, like Gecko) Chrome/147.0.0.0 Safari/537.36 SamanthaDoubao/2.37.18")
 
 # 任务中心活动码（抓包确认）
 CAMPAIGN_GROUP_CODE = "pc_incentive_task_mvp_v3"
