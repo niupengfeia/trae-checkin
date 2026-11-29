@@ -21,6 +21,8 @@ TraeCode/TraeWork 每日自动签到：GitHub Actions 定时（北京时间 00:2
 | `一键采集.command` | Mac 双击入口（根目录与 mac 包内各一份，内容相同） | 同上 xattr/chmod 注意事项 |
 | `.github/workflows/daily-checkin.yml` | 定时任务 | 凭证全部走 Actions secrets（FEISHU_APP_ID / FEISHU_APP_SECRET / FEISHU_BITABLE_APP_TOKEN / FEISHU_BITABLE_ACCOUNT_TABLE / FEISHU_BITABLE_LOG_TABLE / 飞书 webhook 及两个跳转 URL） |
 | `doubao_checkin.py` | 豆包自动签到（**已上线 main**，仅签到无任务中心） | 只新增文件，不碰 Trae 任何文件；接口细节见第 9 条 |
+| `doubao-collect-mac/` | 豆包 Mac 采集包 | 解密链路见第 9 条（Keychain→PBKDF2→AES-128-CBC）；配置在本目录 feishu_config.json（gitignore 已覆盖）；匹配键=uid_tt |
+| `doubao-collect-win/` | 豆包 Windows 采集包 | 复用 trae-collect-win 的便携 Python（带 pycryptodome）+ DPAPI/AES-256-GCM 解密；bat/txt 为 GBK；**Win 端待用户真机实测**（v20 app-bound 加密风险见遗留） |
 | `.github/workflows/doubao-checkin.yml` | 豆包定时任务 | 北京时间 00:37（cron UTC 16:37，与 Trae 的 00:23 错开）+ 手动触发；secrets 比 Trae 多两个 DOUBAO 表 ID |
 
 ## 关键实测结论（逆向验证过，勿凭猜测推翻）
@@ -41,8 +43,9 @@ TraeCode/TraeWork 每日自动签到：GitHub Actions 定时（北京时间 00:2
 - 多维表格「TraeCode 签到管理」：base `SY5ubBKnGavDghssJZNcRy1wnwb`
   - 账号列表：`tblde0WP7zCS1BzI`（4 个成员账号，回填按「用户ID」列匹配，不用看账号名称）
   - 签到日志：`tblaEEwA79KSq3cw`（关键字段：状态=成功/已签到/失败，本次获得积分：成功=实际领取值，已签到/失败=0）
-  - 豆包账号列表：`tbllufe1XziXROhl`（账号名称 / SessionId / 任务对话ID / 启用）
-  - 豆包签到日志：`tblDSZn5l9hfpVPC`（状态=成功/失败，本次获得额度，任务明细）
+  - 豆包账号列表：`tbllufe1XziXROhl`（账号名称 / SessionId / 用户ID（uid_tt，匹配键）/ 启用）
+  - 豆包签到日志：`tblDSZn5l9hfpVPC`（状态=成功/已签到/失败，本次获得额度，备注=异常附注）
+- 豆包卡片：红（有失败）/黄（有 session 临期<7天）/绿（正常）；临期判定=doubao_checkin.py 解析 cookie 里 sid_guard 的 签发时间戳+有效期
 - 卡片：标题带「· X/N 成功」；头部红（有失败）/绿（有领取）/蓝（全已签）动态；时间**固定北京时间**（Actions 服务器是 UTC，用 `gmtime(ts + 8*3600)`，不能用 localtime）
 
 ## 验证手法（Mac 上模拟目标环境）
@@ -51,16 +54,20 @@ TraeCode/TraeWork 每日自动签到：GitHub Actions 定时（北京时间 00:2
 - **Windows ._pth 环境**：清空 sys.path 中相关目录 + `importlib.util.spec_from_file_location` 按路径加载模块，再调 `push_to_bitable`（记得先设 4 个 dummy FEISHU_* 环境变量，防止读到真实配置碰真实表格）
 - **Actions UTC 时区**：`os.environ['TZ']='UTC'; time.tzset()`
 - **读 GBK 文件**：`iconv -f GBK -t UTF-8` 或 Python decode
+- **Keychain（豆包采集）**：沙箱 Shell 里 `security find-generic-password` 会挂起超时（Keychain 访问被拦）；沙箱里测推送链路可用现成 cookie 串直接调 `push_to_bitable`（/tmp/doubao_full_cookie.txt），Keychain→解密端到端留给用户双击采集入口实测
+- **写 GBK 文件**：Python `open(p,"wb").write(s.encode("gbk"))`（bat/txt 均此法生成，绝不用 UTF-8 工具保存）
 
 ## 运维模式（刻意手动，不做自动任务）
 
 - 失效恢复：飞书卡片标红某账号 → 该账号主人双击对应平台的采集入口（Windows：`trae-collect-win/一键采集.bat`；Mac：`trae-collect-mac/一键采集.command`）→ 自动回填 → 下轮签到恢复
-- 分发：Windows 压缩整个 `trae-collect-win/`，Mac 压缩整个 `trae-collect-mac/`（两个包内都放好了真实配置，不入 git）
+- 豆包失效恢复（sessionid 约 30 天过期）：双击 `doubao-collect-mac/一键采集.command` 或 `doubao-collect-win/一键采集.bat` → 按 uid_tt 自动覆盖/新建行 → 下轮签到恢复；卡片变黄即临期提醒
+- 分发：Windows 压缩整个 `trae-collect-win/`（豆包对应 `doubao-collect-win/`），Mac 压缩整个 `trae-collect-mac/`（豆包对应 `doubao-collect-mac/`；各包内都放好了真实配置，不入 git；Mac 包分发需 `xattr -d com.apple.quarantine`）
 - 每次改动：README「更新日志」补一条（变更的权威记录）；提交信息用中文一句话说清 why + what
 
 ## 遗留事项
 
-- **豆包（已上线，仅自动签到）**：① 任务中心功能（每日工作任务 +50 自动领取/发消息完成）**已按用户要求移除**，只做每日签到 +200——领取逻辑曾实现并验证过（task_id 动态、claim 幂等），git 历史在（commit 70b9a8a 之前），要恢复可回溯；② Actions 海外 IP 实测：`v3/detail` 报 campaign not found（活动按地区下发，完整 cookie 串也绕不过），但 `landing/checkin` 签到接口不受限——脚本已改为直接调签到接口（幂等，无需预查状态），幂等响应(idempotent)不误记额度（reward_amount 是档位值非本次新得）；③ 用户的任务对话 ID 在飞书账号表（网页版发不了消息，仅客户端可发；任务中心移除后暂未使用，字段保留备恢复）；④ schedule 已上线（北京时间 00:37）；⑤ 日志表字段：「备注」= 异常附注（连签天数备注已删，原「任务明细」已改名），签到时间格式 yyyy/MM/dd HH:mm 且视图按时间倒序；⑥ sessionid 30 天有效，过期需从豆包客户端重新取（Keychain 解密链路见第 9 条），更新飞书表 SessionId 列即可（纯值或完整 Cookie 串都兼容）
+- **豆包（已上线，仅自动签到）**：① 任务中心功能（每日工作任务 +50 自动领取/发消息完成）**已按用户要求移除**，只做每日签到 +200——领取逻辑曾实现并验证过（task_id 动态、claim 幂等），git 历史在（commit 70b9a8a 之前），要恢复可回溯；② Actions 海外 IP 实测：`v3/detail` 报 campaign not found（活动按地区下发，完整 cookie 串也绕不过），但 `landing/checkin` 签到接口不受限——脚本已改为直接调签到接口（幂等，无需预查状态），幂等响应(idempotent)不误记额度（reward_amount 是档位值非本次新得）；③ 用户的任务对话 ID 在飞书账号表（网页版发不了消息，仅客户端可发；任务中心移除后暂未使用，字段保留备恢复）；④ schedule 已上线（北京时间 00:37）；⑤ 日志表字段：「备注」= 异常附注（连签天数备注已删，原「任务明细」已改名），签到时间格式 yyyy/MM/dd HH:mm 且视图按时间倒序；⑥ sessionid 30 天有效**无法自动续期**（实测 conversation/list、landing/checkin、passport/web/check_token 都不下发新 sessionid）——临期(<7天)卡片黄色提醒已实现（doubao_checkin.py 解析 sid_guard），续期靠 doubao-collect-mac/win 采集包重跑；账号表匹配键=uid_tt（「用户ID」列），「任务对话ID」列已按用户要求删除；⑦ 豆包采集包推送匹配规则：用户ID精确→表中恰一行用户ID为空自动认领回填（存量行）→--name 按名称匹配（换豆包号场景）→新建
 - 卡片汇总「今日领取」是**本轮口径**：晚上那轮全撞"已签到"时显示 +0。跨轮聚合（今日总领取 = 对各成功账号的 credits 求和）已论证，用户尚未拍板
 - 各账号实际到账数额仅其中 1 个账号确认过（+200）；其余 3 个待日志验证
 - 成员手里的采集包需替换 v2.5.4 修复后的 `collect_account_info.py`（._pth sys.path 坑），仅此一个文件需覆盖
+- **豆包采集包待实测**：① Mac 端 Keychain→解密端到端（沙箱里 security 挂起，需用户双击「一键采集.command」过一次钥匙串授权验证）；② Windows 端整个解密链路（DPAPI+AES-256-GCM 按标准 Chromium 实现未经真机验证，豆包 Win 客户端目录名/Cookies 布局/v20 app-bound 风险都要真机确认）；③ 若 v20 报错需再攻 app-bound encryption

@@ -10,8 +10,12 @@
   - 签到 +200 额度/天（连续签到有里程碑奖励）
   - 任务中心（每日完成工作任务 +50）已按要求移除，只做签到
 
-账号来源：飞书多维表格「豆包账号列表」（tbllufe1XziXROhl，字段：账号名称/SessionId/启用）
+账号来源：飞书多维表格「豆包账号列表」（tbllufe1XziXROhl，字段：账号名称/SessionId/用户ID/启用）
 日志写入：飞书多维表格「豆包签到日志」（tblDSZn5l9hfpVPC）
+
+sessionid 有效期 30 天，无法自动续期（实测各接口不下发新 sessionid）；
+临期（<7 天）时飞书卡片会黄色提醒，届时在装了豆包客户端的机器上
+双击 doubao-collect-mac/ 或 doubao-collect-win/ 的「一键采集」重新采集即可。
 
 用法：
   python3 doubao_checkin.py                    # 正常运行（读飞书表格）
@@ -144,16 +148,39 @@ def do_signin(session_id: str, status_only: bool = False) -> dict:
     return out
 
 
+def session_days_left(session_id: str):
+    """
+    从 cookie 的 sid_guard 解析 sessionid 剩余有效天数。
+    sid_guard 格式：sessionid|签发时间戳|有效期秒|过期GMT串（URL 编码，| 为 %7C）。
+    解析不了（纯 sessionid 值、格式变化）返回 None，不影响签到流程。
+    """
+    import re
+    from urllib.parse import unquote
+    m = re.search(r"sid_guard=([^;]+)", session_id)
+    if not m:
+        return None
+    parts = unquote(m.group(1)).split("|")
+    if len(parts) >= 3:
+        try:
+            issued, ttl = int(parts[1]), int(parts[2])
+            return (issued + ttl - time.time()) / 86400
+        except ValueError:
+            return None
+    return None
+
+
 def checkin_single(account: dict, status_only: bool = False) -> dict:
     """单账号签到流程"""
     name = account.get("name", "未知账号")
     session_id = account.get("session_id", "")
     out = {"name": name, "success": False, "earned": 0, "signin_days": 0,
-           "note": "", "error": ""}
+           "note": "", "error": "", "days_left": None}
 
     if not session_id:
         out["error"] = "SessionId 为空"
         return out
+
+    out["days_left"] = session_days_left(session_id)
 
     try:
         sign = do_signin(session_id, status_only)
@@ -202,7 +229,6 @@ def load_accounts_from_bitable() -> list[dict]:
             accounts.append({
                 "name": _extract_text(f.get("账号名称")) or "未命名账号",
                 "session_id": _extract_text(f.get("SessionId")),
-                "conversation_id": _extract_text(f.get("任务对话ID")),
                 "record_id": rec.get("record_id", ""),
             })
     except Exception as e:
@@ -238,8 +264,15 @@ def send_feishu_notification(results: list[dict]) -> bool:
 
     total = len(results)
     ok = sum(1 for r in results if r.get("success"))
-    icon = "🎉" if ok == total and total > 0 else ("⚠️" if ok else "❌")
-    color = "green" if ok == total and total > 0 else "red"
+    # 三态：有失败=红；无失败但有 session 临期（<7 天）=黄；其余=绿
+    expiring = [r for r in results
+                if r.get("days_left") is not None and r["days_left"] < 7]
+    if ok < total:
+        icon, color = "❌", "red"
+    elif expiring:
+        icon, color = "⚠️", "yellow"
+    else:
+        icon, color = "🎉", "green"
 
     lines = []
     for r in results:
@@ -251,6 +284,8 @@ def send_feishu_notification(results: list[dict]) -> bool:
             parts.append("已签到")
         if r.get("error"):
             parts.append(r["error"][:50])
+        elif r.get("days_left") is not None and r["days_left"] < 7:
+            parts.append(f"⚠️ session 约 {max(int(r['days_left']), 0) + 1} 天后过期，请重跑采集包")
         lines.append("：".join(parts))
 
     elements = [{

@@ -402,6 +402,8 @@ A: 风险极低。脚本调用的是官方 API，行为和手动签到完全一�
 
 ## 📝 更新日志
 
+- **v2.7.0** - 豆包账号一键采集包 `doubao-collect-mac/` + `doubao-collect-win/`（镜像 trae-collect 两件套：双击采集豆包客户端登录态并自动写回飞书表格，Mac 走 Keychain 解密已验证、Win 走 DPAPI+AES-GCM 待真机实测）；sessionid 临期提醒（<7 天卡片变黄，30 天有效期无法自动续期已实测确认）；账号表加「用户ID」(uid_tt) 匹配键、删无用的「任务对话ID」
+
 - **v2.6.3** - README 标题更新：TraeCode / TraeWork 已合并为 TRAE，标题改为「TRAE 每日自动签到」
 
 - **v2.6.2（已上线）** - 豆包签到正式上线定时：workflow 补 schedule（北京时间 00:37，与 Trae 签到 00:23 错开），保留手动触发。此前已通过 Actions 手动 Run 端到端验证（单次运行单条日志）
