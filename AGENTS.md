@@ -70,4 +70,5 @@ TraeCode/TraeWork 每日自动签到：GitHub Actions 定时（北京时间 00:2
 - 卡片汇总「今日领取」是**本轮口径**：晚上那轮全撞"已签到"时显示 +0。跨轮聚合（今日总领取 = 对各成功账号的 credits 求和）已论证，用户尚未拍板
 - 各账号实际到账数额仅其中 1 个账号确认过（+200）；其余 3 个待日志验证
 - 成员手里的采集包需替换 v2.5.4 修复后的 `collect_account_info.py`（._pth sys.path 坑），仅此一个文件需覆盖
-- **豆包采集包待实测**：① Mac 端 Keychain→解密→推送端到端**已实测通过**（2026-11-29 用户双击「一键采集.command」，过一次钥匙串「始终允许」授权后成功回填表格）；② Windows 端整个解密链路（DPAPI+AES-256-GCM 按标准 Chromium 实现未经真机验证，豆包 Win 客户端目录名/Cookies 布局/v20 app-bound 风险都要真机确认）；③ 若 v20 报错需再攻 app-bound encryption
+- **豆包采集包待实测**：Mac 端 Keychain→解密→推送端到端已实测通过（2026-11-29 用户双击验证）；Windows 端整个解密链路（DPAPI+AES-256-GCM 按标准 Chromium 实现，豆包 Win 客户端目录名/Cookies 布局/v20 app-bound 风险）待真机实测
+- **豆包自动完成任务（+50/天）的终局结论：不可行，勿再尝试**（2026-11-30 实测）：链路 = 发消息到任务对话 → event/report 查状态 → claim 领取；claim/event-report 接口本身可调，但**发消息 `/chat/completion` 必须带 x-helios/x-medusa/x-neptune 风控签名头（shark_admin 体系），脚本裸调实测报 `710022004 rate limited + type:verify`（触发人机验证决策）**。逆向这三个签名是大工程且豆包升级即失效、反复撞风控有账号风险——这就是「该对话仅客户端可发消息」的根因。任务 +50 保持手动（客户端发个"1"+点领取），签到 +200 自动
