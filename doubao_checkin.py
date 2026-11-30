@@ -130,11 +130,10 @@ def do_signin(session_id: str, status_only: bool = False) -> dict:
         out["action"] = "pending"
         return out
 
-    # 执行签到：biz_params 必须是对象（传字符串会报 expected map）
+    # 执行签到（2026-11-30 起服务端只认 scene=活动码；旧值 agent_explore 报
+    # 710010702 system error，客户端抓包实测新 body 只有 scene 一个字段）
     body = api_call(session_id, API_LANDING_CHECKIN, {
-        "scene": "agent_explore",
-        "biz_params": {"enter_method": "fixed_entry"},
-        "AgwCommonParam": {},
+        "scene": "pc_incentive_task_mvp_v3",
     })
     data = body.get("data") or {}
     if data.get("idempotent"):
