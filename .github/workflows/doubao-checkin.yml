@@ -1,9 +1,12 @@
 name: Doubao Check-in
 
 on:
-  # cron 只在默认分支（main）生效；UTC 16:37 = 北京时间 00:37（与 Trae 的 00:23 错开）
+  # GitHub schedule 高峰档会被直接丢弃（12-01 实测凌晨档没跑），加正午低峰档兜底；
+  # 脚本幂等静默：重复运行全部"已签到"时不写日志不发卡片，不会刷屏。
+  # cron 只在默认分支（main）生效
   schedule:
-    - cron: '37 16 * * *'
+    - cron: '37 16 * * *'   # 北京时间 00:37（与 Trae 的 00:23 错开）
+    - cron: '37 4 * * *'    # 北京时间 12:37（UTC 低峰兜底档）
   workflow_dispatch:
 
 jobs:

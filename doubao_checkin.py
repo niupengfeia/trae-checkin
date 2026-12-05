@@ -350,6 +350,10 @@ def main() -> int:
     if args.status:
         # 查询模式不写日志、不发卡片（只读检查）
         return 0
+    if all(r.get("action") == "skipped" for r in results):
+        # 全部已签到（schedule 多档冗余时撞上重复运行）：静默跳过，不刷日志不刷卡片
+        print("今天已全部签过（幂等），跳过日志与卡片")
+        return 0
     write_logs_to_bitable(results)
     send_feishu_notification(results)
     return 0 if all(r.get("success") for r in results) else 1
